@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Gemini Chatbot (No Backend - Prototype)</title>
+  <style>
+    .chat-fab{
+      position:fixed; right:18px; bottom:18px;
+      width:54px; height:54px; border-radius:50%;
+      border:none; cursor:pointer; background:#111; color:#fff;
+      font-size:22px; box-shadow:0 10px 25px rgba(0,0,0,.25);
+      display:grid; place-items:center; z-index:9999;
+    }
+    .chatbox{
+      position:fixed; right:18px; bottom:84px;
+      width:300px; height:500px; background:#fff;
+      border:1px solid #e5e5e5; border-radius:14px;
+      box-shadow:0 10px 30px rgba(0,0,0,.2);
+      overflow:hidden; display:none; z-index:9999;
+      font-family:Arial,sans-serif;
+    }
+    .chatbox.open{ display:flex; flex-direction:column; }
+    .chat-header{
+      padding:10px 12px; background:#111; color:#fff; font-size:14px;
+      display:flex; align-items:center; justify-content:space-between;
+    }
+    .chat-close{ background:transparent; border:none; color:#fff; cursor:pointer; font-size:16px; }
+    .chat-messages{ flex:1; padding:10px; overflow-y:auto; background:#fafafa; }
+    .msg{ margin:8px 0; display:flex; }
+    .msg.user{ justify-content:flex-end; }
+    .msg.bot{ justify-content:flex-start; }
+    .bubble{
+      max-width:85%; padding:8px 10px; border-radius:12px;
+      font-size:13px; line-height:1.35; white-space:pre-wrap; word-wrap:break-word;
+    }
+    .user .bubble{ background:#111; color:#fff; border-bottom-right-radius:4px; }
+    .bot .bubble{ background:#fff; color:#111; border:1px solid #e6e6e6; border-bottom-left-radius:4px; }
+    .chat-input{
+      padding:10px; display:flex; gap:8px; border-top:1px solid #e5e5e5; background:#fff;
+    }
+    .chat-input input{
+      flex:1; padding:10px; border:1px solid #ddd; border-radius:10px; outline:none; font-size:13px;
+    }
+    .chat-input button{
+      padding:10px 12px; border:none; border-radius:10px; cursor:pointer;
+      background:#111; color:#fff; font-size:13px;
+    }
+    .hint{ font-size:11px; color:#666; padding:0 10px 10px; background:#fff; }
+    .danger{
+      position:fixed; left:18px; bottom:18px;
+      max-width:420px; font-family:Arial,sans-serif; font-size:12px;
+      background:#fff3cd; border:1px solid #ffeeba; color:#856404;
+      padding:10px 12px; border-radius:10px;
+      box-shadow:0 6px 18px rgba(0,0,0,.12);
+    }
+  </style>
+</head>
+<body>
+
+  <div class="chatbox" id="chatbox">
+    <div class="chat-header">
+      <div>Assistant</div>
+      <button class="chat-close" id="chatClose" aria-label="Close">✕</button>
+    </div>
+
+    <div class="chat-messages" id="chatMessages"></div>
+
+    <div class="chat-input">
+      <input id="chatInput" type="text" placeholder="Type your message..." />
+      <button id="sendBtn">Send</button>
+    </div>
+    <div class="hint">Tip: Press Enter to send.</div>
+  </div>
+
+  <button class="chat-fab" id="chatFab" aria-label="Open chat">💬</button>
+
+  <div class="danger">
+    Prototype only: this approach exposes your Gemini API key in the browser.
+    Use a backend/serverless proxy for production.
+  </div>
+
+  <script>
+    // ====== PUT YOUR KEY HERE (Prototype only) ======
+    const GEMINI_API_KEY = "PASTE_YOUR_GEMINI_API_KEY";
+    // ===============================================
+
+    const chatbox = document.getElementById("chatbox");
+    const chatFab = document.getElementById("chatFab");
+    const chatClose = document.getElementById("chatClose");
+    const chatMessages = document.getElementById("chatMessages");
+    const chatInput = document.getElementById("chatInput");
+    const sendBtn = document.getElementById("sendBtn");
+
+    function addMessage(role, text) {
+      const msg = document.createElement("div");
+      msg.className = `msg ${role}`;
+      const bubble = document.createElement("div");
+      bubble.className = "bubble";
+      bubble.textContent = text;
+      msg.appendChild(bubble);
+      chatMessages.appendChild(msg);
+      chatMessages.scrollTop = chatMessages.scrollHeight;
+      return msg;
+    }
+
+    function toggleChat(open) {
+      const shouldOpen = (open !== undefined) ? open : !chatbox.classList.contains("open");
+      chatbox.classList.toggle("open", shouldOpen);
+      if (shouldOpen) chatInput.focus();
+    }
+
+    // Initial message
+    addMessage("bot", "How can I help you?");
+
+    chatFab.addEventListener("click", () => toggleChat());
+    chatClose.addEventListener("click", () => toggleChat(false));
+
+    async function callGemini(userText) {
+      // Gemini Developer API REST endpoint (generateContent)
+      const url =
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=" +
+        encodeURIComponent(GEMINI_API_KEY);
+
+      const body = {
+        contents: [
+          { role: "user", parts: [{ text: userText }] }
+        ]
+      };
+
+      const resp = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+
+      const data = await resp.json();
+      if (!resp.ok) {
+        const msg = data?.error?.message || "Gemini request failed.";
+        throw new Error(msg);
+      }
+
+      // Extract text
+      const text =
+        data?.candidates?.[0]?.content?.parts?.map(p => p.text).join("") ||
+        "No response text returned.";
+      return text;
+    }
+
+    async function sendMessage() {
+      const text = chatInput.value.trim();
+      if (!text) return;
+
+      addMessage("user", text);
+      chatInput.value = "";
+
+      const typingMsg = addMessage("bot", "Typing...");
+
+      try {
+        const reply = await callGemini(text);
+        typingMsg.remove();
+        addMessage("bot", reply);
+      } catch (e) {
+        typingMsg.remove();
+        addMessage("bot", "Error: " + (e.message || "Unknown error"));
+      }
+    }
+
+    sendBtn.addEventListener("click", sendMessage);
+    chatInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") sendMessage();
+    });
+  </script>
+</body>
+</html>
